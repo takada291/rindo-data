@@ -1,0 +1,81 @@
+name: Build Japan Rindo Tiles
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 毎月1日 午前3:00 (JST) = 前日 18:00 (UTC) に自動更新
+    - cron: '0 18 1 * *'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install osmium-tool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y osmium-tool
+
+      - name: Download Japan OSM PBF from Geofabrik
+        run: |
+          curl -fL --retry 3 --retry-delay 5 \
+            https://download.geofabrik.de/asia/japan-latest.osm.pbf \
+            -o /tmp/japan-latest.osm.pbf
+          ls -lh /tmp/japan-latest.osm.pbf
+
+      - name: Filter forestry roads and tracks with osmium
+        run: |
+          osmium tags-filter /tmp/japan-latest.osm.pbf \
+            "w/highway=track" \
+            "w/forestry" \
+            "w/name=*林道*" \
+            "w/name=*作業道*" \
+            "w/name=*林業*" \
+            "w/alt_name=*林道*" \
+            "w/alt_name=*作業道*" \
+            -o /tmp/rindo_filtered.osm.pbf
+          rm -f /tmp/japan-latest.osm.pbf
+          ls -lh /tmp/rindo_filtered.osm.pbf
+
+      - name: Export filtered PBF to GeoJSONSeq
+        run: |
+          osmium export /tmp/rindo_filtered.osm.pbf \
+            --geometry-types=linestring \
+            --add-unique-id=type_id \
+            -f geojsonseq \
+            -o /tmp/rindo.geojsonseq
+          rm -f /tmp/rindo_filtered.osm.pbf
+          ls -lh /tmp/rindo.geojsonseq
+
+      - name: Build 0.2-degree grid JSON tiles
+        run: |
+          python3 build_rindo_tiles.py /tmp/rindo.geojsonseq ./dist
+          rm -f /tmp/rindo.geojsonseq
+          du -sh ./dist
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: './dist'
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
