@@ -3,11 +3,11 @@ name: Build Japan Rindo Tiles
 on:
   workflow_dispatch:
   schedule:
-    # 毎月1日 午前3:00 (JST) = 前日 18:00 (UTC) に自動更新
+    # 毎月1日 18:00 (UTC) = 毎月2日 午前3:00 (JST) に自動更新
     - cron: '0 18 1 * *'
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -33,7 +33,8 @@ jobs:
 
       - name: Download Japan OSM PBF from Geofabrik
         run: |
-          curl -fL --retry 3 --retry-delay 5 \
+          echo "Downloading japan-latest.osm.pbf..."
+          curl -fsSL --retry 3 --retry-delay 5 \
             https://download.geofabrik.de/asia/japan-latest.osm.pbf \
             -o /tmp/japan-latest.osm.pbf
           ls -lh /tmp/japan-latest.osm.pbf
@@ -79,3 +80,28 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Record last update (prevent 60-day schedule auto-disable)
+        run: |
+          python3 -c "
+          import json
+          with open('./dist/index.json', encoding='utf-8') as f:
+              d = json.load(f)
+          lines = [
+              f\"updatedAt: {d.get('updatedAt', '')}\",
+              f\"wayCount: {d.get('wayCount', 0)}\",
+              f\"namedRouteCount: {d.get('namedRouteCount', 0)}\",
+              f\"tileCount: {d.get('tileCount', 0)}\",
+              f\"totalSizeMB: {d.get('totalSizeMB', 0)}\",
+          ]
+          with open('last_updated.txt', 'w', encoding='utf-8') as out:
+              out.write('\n'.join(lines) + '\n')
+          "
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add last_updated.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update rindo build timestamp [skip ci]"
+            git pull --rebase
+            git push
+          fi
